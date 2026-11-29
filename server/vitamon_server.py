@@ -351,7 +351,14 @@ def parse_ack(data, ip):
         return None
     if not text.startswith("VMONACK1;"):
         return None
-    fields = dict(p.split("=", 1) for p in text[9:].split(";") if "=" in p)
+    fields = {}
+    for field in text[9:].split(";"):
+        if "=" not in field:
+            continue
+        key, value = field.split("=", 1)
+        if key in fields:
+            return None
+        fields[key] = value
     try:
         batt = int(fields.get("batt", -1))
     except (TypeError, ValueError):
