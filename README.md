@@ -269,3 +269,8 @@ Issues and pull requests are welcome. Some good places to start:
 ## License
 
 [MIT](LICENSE)
+
+
+## UDP acknowledgement integrity
+
+The PC sender accepts a Vita acknowledgement only when its datagram is ASCII, within the 512-byte limit and begins with `VMONACK1;`. Duplicate field names are rejected instead of silently applying the last value. Battery values outside 0–100 remain unknown (`-1`); unknown non-duplicate fields are ignored for forward compatibility. This protects the telemetry status display from ambiguous packets but does not authenticate devices on the LAN.
