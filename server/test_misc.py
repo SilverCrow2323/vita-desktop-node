@@ -58,6 +58,16 @@ def test_vita_ack():
     assert vs.parse_ack(b"\xff\xfe", "1.2.3.4") is None
 
 
+
+def test_vita_ack_rejects_duplicate_fields():
+    assert vs.parse_ack(
+        b"VMONACK1;ver=1.2;batt=50;batt=100;chg=1", "192.168.1.50"
+    ) is None
+    assert vs.parse_ack(
+        b"VMONACK1;ver=1.2;ver=9.9;batt=50;chg=1", "192.168.1.50"
+    ) is None
+
+
 def test_fps_in_protocol_line():
     sample = {"host": "PC", "cpu": 1, "cores": [1], "ctemp": -1, "ram": 1, "ramu": 1, "ramt": 2,
               "gpu": 1, "gtemp": -1, "vramu": -1, "vramt": -1, "gclk": -1, "up": 0, "down": 0,
