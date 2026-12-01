@@ -53,12 +53,35 @@ static void parse_cores(char *v, VmonStats *s)
     }
 }
 
+enum {
+    FIELD_HOST = 1u << 0,
+    FIELD_CPUN = 1u << 1,
+    FIELD_GPUN = 1u << 2,
+    FIELD_CORES = 1u << 3,
+    FIELD_TS = 1u << 4,
+    FIELD_CPU = 1u << 5,
+    FIELD_CTEMP = 1u << 6,
+    FIELD_RAM = 1u << 7,
+    FIELD_RAMU = 1u << 8,
+    FIELD_RAMT = 1u << 9,
+    FIELD_GPU = 1u << 10,
+    FIELD_GTEMP = 1u << 11,
+    FIELD_VRAMU = 1u << 12,
+    FIELD_VRAMT = 1u << 13,
+    FIELD_GCLK = 1u << 14,
+    FIELD_UP = 1u << 15,
+    FIELD_DOWN = 1u << 16,
+    FIELD_DISK = 1u << 17,
+    FIELD_FPS = 1u << 18
+};
+
 int vmon_parse(const char *line, VmonStats *out)
 {
     char buf[VMON_MAX_LINE];
     size_t len;
     char *p;
     VmonStats s;
+    unsigned int seen_fields = 0u;
 
     if (!line || !out || strncmp(line, VMON_PREFIX, sizeof(VMON_PREFIX) - 1) != 0)
         return -1;
@@ -81,28 +104,47 @@ int vmon_parse(const char *line, VmonStats *out)
             char *k = p, *v = eq + 1;
             *eq = '\0';
             if (!strcmp(k, "host")) {
+                if (seen_fields & FIELD_HOST) return -1;
+                seen_fields |= FIELD_HOST;
                 strncpy(s.host, v, VMON_HOST_LEN - 1);
             } else if (!strcmp(k, "cpun")) {
+                if (seen_fields & FIELD_CPUN) return -1;
+                seen_fields |= FIELD_CPUN;
                 strncpy(s.cpu_name, v, VMON_NAME_LEN - 1);
             } else if (!strcmp(k, "gpun")) {
+                if (seen_fields & FIELD_GPUN) return -1;
+                seen_fields |= FIELD_GPUN;
                 strncpy(s.gpu_name, v, VMON_NAME_LEN - 1);
             } else if (!strcmp(k, "cores")) {
+                if (seen_fields & FIELD_CORES) return -1;
+                seen_fields |= FIELD_CORES;
                 parse_cores(v, &s);
             } else if (!strcmp(k, "ts")) {
+                if (seen_fields & FIELD_TS) return -1;
+                seen_fields |= FIELD_TS;
                 s.ts = parse_timestamp(v);
             } else {
-                static const struct { const char *k; size_t off; } keys[] = {
-                    {"cpu", offsetof(VmonStats, cpu)},     {"ctemp", offsetof(VmonStats, ctemp)},
-                    {"ram", offsetof(VmonStats, ram)},     {"ramu", offsetof(VmonStats, ramu)},
-                    {"ramt", offsetof(VmonStats, ramt)},   {"gpu", offsetof(VmonStats, gpu)},
-                    {"gtemp", offsetof(VmonStats, gtemp)}, {"vramu", offsetof(VmonStats, vramu)},
-                    {"vramt", offsetof(VmonStats, vramt)}, {"gclk", offsetof(VmonStats, gclk)},
-                    {"up", offsetof(VmonStats, up)},       {"down", offsetof(VmonStats, down)},
-                    {"disk", offsetof(VmonStats, disk)},   {"fps", offsetof(VmonStats, fps)},
+                static const struct { const char *k; size_t off; unsigned int bit; } keys[] = {
+                    {"cpu", offsetof(VmonStats, cpu), FIELD_CPU},
+                    {"ctemp", offsetof(VmonStats, ctemp), FIELD_CTEMP},
+                    {"ram", offsetof(VmonStats, ram), FIELD_RAM},
+                    {"ramu", offsetof(VmonStats, ramu), FIELD_RAMU},
+                    {"ramt", offsetof(VmonStats, ramt), FIELD_RAMT},
+                    {"gpu", offsetof(VmonStats, gpu), FIELD_GPU},
+                    {"gtemp", offsetof(VmonStats, gtemp), FIELD_GTEMP},
+                    {"vramu", offsetof(VmonStats, vramu), FIELD_VRAMU},
+                    {"vramt", offsetof(VmonStats, vramt), FIELD_VRAMT},
+                    {"gclk", offsetof(VmonStats, gclk), FIELD_GCLK},
+                    {"up", offsetof(VmonStats, up), FIELD_UP},
+                    {"down", offsetof(VmonStats, down), FIELD_DOWN},
+                    {"disk", offsetof(VmonStats, disk), FIELD_DISK},
+                    {"fps", offsetof(VmonStats, fps), FIELD_FPS},
                 };
                 size_t i;
                 for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
                     if (!strcmp(k, keys[i].k)) {
+                        if (seen_fields & keys[i].bit) return -1;
+                        seen_fields |= keys[i].bit;
                         *(float *)((char *)&s + keys[i].off) = parse_num(v);
                         break;
                     }
