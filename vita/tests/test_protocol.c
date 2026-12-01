@@ -66,6 +66,18 @@ static void test_unknown_keys(void)
     CHECK(FEQ(s.cpu, 5) && FEQ(s.ram, 7));
 }
 
+static void test_duplicate_fields(void)
+{
+    VmonStats s;
+    vmon_stats_reset(&s);
+    s.cpu = 42.0f;
+    CHECK(vmon_parse("VMON1;cpu=1;cpu=2", &s) != 0);
+    CHECK(s.cpu == 42.0f); /* invalid packet must not replace the previous snapshot */
+    CHECK(vmon_parse("VMON1;host=A;host=B;cpu=1", &s) != 0);
+    CHECK(vmon_parse("VMON1;cores=1,2;cores=3,4", &s) != 0);
+    CHECK(vmon_parse("VMON1;ts=10;ts=11", &s) != 0);
+}
+
 static void test_bad_prefix(void)
 {
     VmonStats s;
@@ -169,6 +181,7 @@ int main(int argc, char **argv)
     test_names();
     test_minus_one();
     test_unknown_keys();
+    test_duplicate_fields();
     test_bad_prefix();
     test_truncated();
     test_cores();
