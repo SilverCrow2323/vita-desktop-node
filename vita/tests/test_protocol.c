@@ -162,6 +162,20 @@ static void test_timestamp_validation(void)
     CHECK(s.ts == -1.0);
 }
 
+
+static void test_text_control_characters(void)
+{
+    VmonStats s;
+    vmon_stats_reset(&s);
+    s.cpu = 42.0f;
+    CHECK(vmon_parse("VMON1;host=DESKTOP\\x1b[31m;cpu=1", &s) != 0);
+    CHECK(s.cpu == 42.0f);
+    CHECK(vmon_parse("VMON1;cpun=Bad\\nName;cpu=1", &s) != 0);
+    CHECK(s.cpu == 42.0f);
+    CHECK(vmon_parse("VMON1;gpun=Bad\\x7fName;cpu=1", &s) != 0);
+    CHECK(s.cpu == 42.0f);
+}
+
 static void test_null_output(void)
 {
     CHECK(vmon_parse("VMON1;cpu=1", NULL) != 0);
@@ -188,6 +202,7 @@ int main(int argc, char **argv)
     test_long_host();
     test_non_finite_numbers();
     test_timestamp_validation();
+    test_text_control_characters();
     test_null_output();
     if (failures) {
         printf("%d fallas\n", failures);
