@@ -58,6 +58,16 @@ def test_vita_ack():
     assert vs.parse_ack(b"\xff\xfe", "1.2.3.4") is None
 
 
+
+def test_vita_ack_rejects_duplicate_fields():
+    assert vs.parse_ack(
+        b"VMONACK1;ver=1.2;batt=50;batt=100;chg=1", "192.168.1.50"
+    ) is None
+    assert vs.parse_ack(
+        b"VMONACK1;ver=1.2;ver=9.9;batt=50;chg=1", "192.168.1.50"
+    ) is None
+
+
 def test_fps_in_protocol_line():
     sample = {"host": "PC", "cpu": 1, "cores": [1], "ctemp": -1, "ram": 1, "ramu": 1, "ramt": 2,
               "gpu": 1, "gtemp": -1, "vramu": -1, "vramt": -1, "gclk": -1, "up": 0, "down": 0,
@@ -67,8 +77,113 @@ def test_fps_in_protocol_line():
     assert ";fps=-1;" in vs.build_line(sample)
 
 
+
+def test_protocol_text_fields_cannot_inject_additional_fields():
+    sample = {"host": "PC;admin=1\\n", "cpun": "CPU;ram=99", "gpun": "GPU=1;mode=evil",
+              "cpu": 1, "cores": [1], "ctemp": -1, "ram": 1, "ramu": 1, "ramt": 2,
+              "gpu": 1, "gtemp": -1, "vramu": -1, "vramt": -1, "gclk": -1, "up": 0,
+              "down": 0, "disk": 0, "ts": 0, "fps": -1}
+    line = vs.build_line(sample)
+    assert ";admin=" not in line
+    assert ";ram=99" not in line
+    assert ";mode=evil" not in line
+    assert "\\n" not in line
+
+
+def test_protocol_line_rejects_oversized_core_lists():
+    sample = {"host": "PC", "cpu": 1, "cores": [100] * 256, "ctemp": -1, "ram": 1,
+              "ramu": 1, "ramt": 2, "gpu": 1, "gtemp": -1, "vramu": -1,
+              "vramt": -1, "gclk": -1, "up": 0, "down": 0, "disk": 0, "ts": 0, "fps": -1}
+    try:
+        vs.build_line(sample)
+    except ValueError as exc:
+        assert "1024-byte limit" in str(exc)
+    else:
+        raise AssertionError("oversized protocol line was accepted")
+
+
+def test_vita_ack_bounds_battery_and_sanitizes_version():
+    ack = vs.parse_ack(b"VMONACK1;ver=1.2;evil=1;batt=250;chg=1", "192.168.1.50")
+    assert ack["batt"] == -1
+    assert ack["ver"] == "1.2"
+
+
+def test_vita_ack_rejects_oversized_datagrams():
+    assert vs.parse_ack(b"VMONACK1;" + b"x" * 600, "192.168.1.50") is None
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
         t()
     print(f"OK: {len(tests)} tests (FPS, actualizaciones, respuesta de la Vita)")
+
+def test_lhm_tree_rejects_declared_oversize_response(monkeypatch):
+    class Response:
+        headers = {"Content-Length": str(vs.MAX_LHM_RESPONSE_BYTES + 1)}
+        def __enter__(self): return self
+        def __exit__(self, *_args): return False
+        def read(self, _size):
+            raise AssertionError("oversized response must be rejected before reading")
+
+    monkeypatch.setattr(vs.urllib.request, "urlopen", lambda *_args, **_kwargs: Response())
+    assert vs.read_lhm_tree("http://127.0.0.1:8085/data.json") is None
+
+
+def test_lhm_tree_rejects_oversize_and_truncated_bodies(monkeypatch):
+    class Response:
+        def __init__(self, body, declared):
+            self.body = body
+            self.headers = {"Content-Length": str(declared)}
+        def __enter__(self): return self
+        def __exit__(self, *_args): return False
+        def read(self, _size): return self.body
+
+    oversized = Response(b"x" * (vs.MAX_LHM_RESPONSE_BYTES + 1), vs.MAX_LHM_RESPONSE_BYTES + 1)
+    monkeypatch.setattr(vs.urllib.request, "urlopen", lambda *_args, **_kwargs: oversized)
+    assert vs.read_lhm_tree("http://127.0.0.1:8085/data.json") is None
+
+    truncated = Response(b'{"Text":"CPU"}', 100)
+    monkeypatch.setattr(vs.urllib.request, "urlopen", lambda *_args, **_kwargs: truncated)
+    assert vs.read_lhm_tree("http://127.0.0.1:8085/data.json") is None
+
+
+def test_lhm_tree_accepts_bounded_valid_json(monkeypatch):
+    body = b'{"Text":"CPU","Children":[]}'
+    class Response:
+        headers = {"Content-Length": str(len(body))}
+        def __enter__(self): return self
+        def __exit__(self, *_args): return False
+        def read(self, _size): return body
+
+    monkeypatch.setattr(vs.urllib.request, "urlopen", lambda *_args, **_kwargs: Response())
+    assert vs.read_lhm_tree("http://127.0.0.1:8085/data.json") == {"Text": "CPU", "Children": []}
+
+
+
+
+def test_lhm_tree_refuses_non_loopback_urls_before_network_access(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        vs.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+    for url in (
+        "http://example.com/data.json",
+        "https://127.0.0.1/data.json",
+        "http://user:pass@127.0.0.1/data.json",
+        "http://127.0.0.1.attacker.invalid/data.json",
+        "http://127.0.0.1/other.json",
+    ):
+        assert vs.read_lhm_tree(url) is None
+    assert calls == []
+
+
+def test_lhm_url_policy_accepts_only_loopback_hosts():
+    for url in (
+        "http://localhost:8085/data.json",
+        "http://127.0.0.1:8085/data.json",
+        "http://[::1]:8085/data.json",
+    ):
+        assert vs._is_local_lhm_url(url)

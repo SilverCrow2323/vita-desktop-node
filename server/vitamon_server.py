@@ -2,6 +2,7 @@
 """VitaMon: recolecta métricas del PC y las emite por UDP (protocolo VMON1) para la PS Vita."""
 
 import argparse
+import ipaddress
 import json
 import re
 import select
@@ -11,6 +12,7 @@ import sys
 import threading
 import time
 import urllib.request
+from urllib.parse import urlsplit
 
 import psutil
 
@@ -24,6 +26,7 @@ NVIDIA_CMD = [
     "--format=csv,noheader,nounits",
 ]
 RETRY_SECS = 30
+MAX_LHM_RESPONSE_BYTES = 4 * 1024 * 1024
 LHM_SENSORS = ["Core (Tctl/Tdie)", "Tctl/Tdie", "CPU Package", "Package"]
 
 
@@ -84,12 +87,49 @@ def find_lhm_cpu_temp(node):
     return None
 
 
+def _is_local_lhm_url(url):
+    """Allow only an unauthenticated HTTP endpoint on the local machine."""
+    try:
+        parsed = urlsplit(str(url))
+        host = parsed.hostname
+        if (
+            parsed.scheme != "http"
+            or host is None
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or parsed.path != "/data.json"
+        ):
+            return False
+        normalized_host = host.rstrip(".").lower()
+        if normalized_host == "localhost":
+            return True
+        return ipaddress.ip_address(normalized_host).is_loopback
+    except ValueError:
+        return False
+
+
 def read_lhm_tree(url):
-    """Árbol JSON completo del web server de LibreHardwareMonitor, o None."""
+    """Read a bounded LibreHardwareMonitor JSON tree, or return None on invalid input."""
+    if not _is_local_lhm_url(url):
+        return None
     try:
         with urllib.request.urlopen(url, timeout=1) as resp:
-            return json.load(resp)
-    except (OSError, ValueError):
+            headers = getattr(resp, "headers", {})
+            raw_length = headers.get("Content-Length") if headers is not None else None
+            declared_length = None
+            if raw_length is not None:
+                declared_length = int(raw_length)
+                if declared_length < 0 or declared_length > MAX_LHM_RESPONSE_BYTES:
+                    return None
+            payload = resp.read(MAX_LHM_RESPONSE_BYTES + 1)
+        if len(payload) > MAX_LHM_RESPONSE_BYTES:
+            return None
+        if declared_length is not None and len(payload) != declared_length:
+            return None
+        return json.loads(payload.decode("utf-8"))
+    except (OSError, ValueError, TypeError):
         return None
 
 
@@ -312,31 +352,60 @@ def fmt(v):
     return "-1" if v is None or v < 0 else f"{v:.1f}"
 
 
+def _protocol_token(value, limit=40):
+    """Keep text fields printable ASCII and prevent delimiter/control injection."""
+    text = str(value or "")
+    safe = "".join(
+        char if 32 <= ord(char) < 127 and char not in ";=\\" else "-"
+        for char in text
+    )
+    return safe[:limit]
+
+
+MAX_PROTOCOL_BYTES = 1024
+
+
 def build_line(s):
-    cores = ",".join(str(round(c)) for c in s["cores"])
-    parts = [f"host={s['host']}", f"cpun={s.get('cpun', '')}", f"gpun={s.get('gpun', '')}",
+    cores = ",".join(str(round(c)) for c in s["cores"][:256])
+    parts = [f"host={_protocol_token(s['host'], 60)}",
+             f"cpun={_protocol_token(s.get('cpun', ''), 40)}",
+             f"gpun={_protocol_token(s.get('gpun', ''), 40)}",
              f"cpu={fmt(s['cpu'])}", f"cores={cores}"]
     for k in ("ctemp", "ram", "ramu", "ramt", "gpu", "gtemp", "vramu", "vramt", "gclk", "up", "down", "disk"):
         parts.append(f"{k}={fmt(s[k])}")
     parts.append(f"fps={fmt(s.get('fps', NA))}")
     parts.append(f"ts={s['ts']}")
-    return "VMON1;" + ";".join(parts)
+    line = "VMON1;" + ";".join(parts)
+    if len(line.encode("ascii")) > MAX_PROTOCOL_BYTES:
+        raise ValueError("VitaMon protocol line exceeds the 1024-byte limit")
+    return line
 
 
 def parse_ack(data, ip):
     """Respuesta de la Vita -> {'ip', 'ver', 'batt' (-1 si no hay), 'chg' (bool), 't'}; None si no lo es."""
+    if not isinstance(data, (bytes, bytearray)) or len(data) > 512:
+        return None
     try:
         text = data.decode("ascii").strip()
     except UnicodeDecodeError:
         return None
     if not text.startswith("VMONACK1;"):
         return None
-    fields = dict(p.split("=", 1) for p in text[9:].split(";") if "=" in p)
+    fields = {}
+    for field in text[9:].split(";"):
+        if "=" not in field:
+            continue
+        key, value = field.split("=", 1)
+        if key in fields:
+            return None
+        fields[key] = value
     try:
         batt = int(fields.get("batt", -1))
-    except ValueError:
+    except (TypeError, ValueError):
         batt = -1
-    return {"ip": ip, "ver": fields.get("ver", "")[:16], "batt": batt,
+    if not 0 <= batt <= 100:
+        batt = -1
+    return {"ip": ip, "ver": _protocol_token(fields.get("ver", ""), 16), "batt": batt,
             "chg": fields.get("chg") == "1", "t": time.monotonic()}
 
 
