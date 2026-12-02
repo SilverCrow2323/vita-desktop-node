@@ -117,3 +117,46 @@ if __name__ == "__main__":
     for t in tests:
         t()
     print(f"OK: {len(tests)} tests (FPS, actualizaciones, respuesta de la Vita)")
+
+def test_lhm_tree_rejects_declared_oversize_response(monkeypatch):
+    class Response:
+        headers = {"Content-Length": str(vs.MAX_LHM_RESPONSE_BYTES + 1)}
+        def __enter__(self): return self
+        def __exit__(self, *_args): return False
+        def read(self, _size):
+            raise AssertionError("oversized response must be rejected before reading")
+
+    monkeypatch.setattr(vs.urllib.request, "urlopen", lambda *_args, **_kwargs: Response())
+    assert vs.read_lhm_tree("http://127.0.0.1:8085/data.json") is None
+
+
+def test_lhm_tree_rejects_oversize_and_truncated_bodies(monkeypatch):
+    class Response:
+        def __init__(self, body, declared):
+            self.body = body
+            self.headers = {"Content-Length": str(declared)}
+        def __enter__(self): return self
+        def __exit__(self, *_args): return False
+        def read(self, _size): return self.body
+
+    oversized = Response(b"x" * (vs.MAX_LHM_RESPONSE_BYTES + 1), vs.MAX_LHM_RESPONSE_BYTES + 1)
+    monkeypatch.setattr(vs.urllib.request, "urlopen", lambda *_args, **_kwargs: oversized)
+    assert vs.read_lhm_tree("http://127.0.0.1:8085/data.json") is None
+
+    truncated = Response(b'{"Text":"CPU"}', 100)
+    monkeypatch.setattr(vs.urllib.request, "urlopen", lambda *_args, **_kwargs: truncated)
+    assert vs.read_lhm_tree("http://127.0.0.1:8085/data.json") is None
+
+
+def test_lhm_tree_accepts_bounded_valid_json(monkeypatch):
+    body = b'{"Text":"CPU","Children":[]}'
+    class Response:
+        headers = {"Content-Length": str(len(body))}
+        def __enter__(self): return self
+        def __exit__(self, *_args): return False
+        def read(self, _size): return body
+
+    monkeypatch.setattr(vs.urllib.request, "urlopen", lambda *_args, **_kwargs: Response())
+    assert vs.read_lhm_tree("http://127.0.0.1:8085/data.json") == {"Text": "CPU", "Children": []}
+
+
