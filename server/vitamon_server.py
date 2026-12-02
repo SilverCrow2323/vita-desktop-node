@@ -24,6 +24,7 @@ NVIDIA_CMD = [
     "--format=csv,noheader,nounits",
 ]
 RETRY_SECS = 30
+MAX_LHM_RESPONSE_BYTES = 4 * 1024 * 1024
 LHM_SENSORS = ["Core (Tctl/Tdie)", "Tctl/Tdie", "CPU Package", "Package"]
 
 
@@ -85,11 +86,23 @@ def find_lhm_cpu_temp(node):
 
 
 def read_lhm_tree(url):
-    """Árbol JSON completo del web server de LibreHardwareMonitor, o None."""
+    """Read a bounded LibreHardwareMonitor JSON tree, or return None on invalid input."""
     try:
         with urllib.request.urlopen(url, timeout=1) as resp:
-            return json.load(resp)
-    except (OSError, ValueError):
+            headers = getattr(resp, "headers", {})
+            raw_length = headers.get("Content-Length") if headers is not None else None
+            declared_length = None
+            if raw_length is not None:
+                declared_length = int(raw_length)
+                if declared_length < 0 or declared_length > MAX_LHM_RESPONSE_BYTES:
+                    return None
+            payload = resp.read(MAX_LHM_RESPONSE_BYTES + 1)
+        if len(payload) > MAX_LHM_RESPONSE_BYTES:
+            return None
+        if declared_length is not None and len(payload) != declared_length:
+            return None
+        return json.loads(payload.decode("utf-8"))
+    except (OSError, ValueError, TypeError):
         return None
 
 
