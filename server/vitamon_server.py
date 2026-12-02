@@ -2,6 +2,7 @@
 """VitaMon: recolecta métricas del PC y las emite por UDP (protocolo VMON1) para la PS Vita."""
 
 import argparse
+import ipaddress
 import json
 import re
 import select
@@ -11,6 +12,7 @@ import sys
 import threading
 import time
 import urllib.request
+from urllib.parse import urlsplit
 
 import psutil
 
@@ -85,8 +87,33 @@ def find_lhm_cpu_temp(node):
     return None
 
 
+def _is_local_lhm_url(url):
+    """Allow only an unauthenticated HTTP endpoint on the local machine."""
+    try:
+        parsed = urlsplit(str(url))
+        host = parsed.hostname
+        if (
+            parsed.scheme != "http"
+            or host is None
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or parsed.path != "/data.json"
+        ):
+            return False
+        normalized_host = host.rstrip(".").lower()
+        if normalized_host == "localhost":
+            return True
+        return ipaddress.ip_address(normalized_host).is_loopback
+    except ValueError:
+        return False
+
+
 def read_lhm_tree(url):
     """Read a bounded LibreHardwareMonitor JSON tree, or return None on invalid input."""
+    if not _is_local_lhm_url(url):
+        return None
     try:
         with urllib.request.urlopen(url, timeout=1) as resp:
             headers = getattr(resp, "headers", {})
