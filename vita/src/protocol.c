@@ -39,6 +39,22 @@ static double parse_timestamp(const char *v)
         ? -1.0 : value;
 }
 
+static int copy_text_field(char *destination, size_t capacity, const char *value)
+{
+    size_t index;
+
+    if (!destination || capacity == 0u || !value)
+        return -1;
+    for (index = 0u; value[index] != '\0'; ++index) {
+        const unsigned char character = (unsigned char)value[index];
+        if (character < 0x20u || character == 0x7fu)
+            return -1;
+    }
+    strncpy(destination, value, capacity - 1u);
+    destination[capacity - 1u] = '\0';
+    return 0;
+}
+
 static void parse_cores(char *v, VmonStats *s)
 {
     s->ncores = 0;
@@ -106,15 +122,15 @@ int vmon_parse(const char *line, VmonStats *out)
             if (!strcmp(k, "host")) {
                 if (seen_fields & FIELD_HOST) return -1;
                 seen_fields |= FIELD_HOST;
-                strncpy(s.host, v, VMON_HOST_LEN - 1);
+                if (copy_text_field(s.host, sizeof(s.host), v) != 0) return -1;
             } else if (!strcmp(k, "cpun")) {
                 if (seen_fields & FIELD_CPUN) return -1;
                 seen_fields |= FIELD_CPUN;
-                strncpy(s.cpu_name, v, VMON_NAME_LEN - 1);
+                if (copy_text_field(s.cpu_name, sizeof(s.cpu_name), v) != 0) return -1;
             } else if (!strcmp(k, "gpun")) {
                 if (seen_fields & FIELD_GPUN) return -1;
                 seen_fields |= FIELD_GPUN;
-                strncpy(s.gpu_name, v, VMON_NAME_LEN - 1);
+                if (copy_text_field(s.gpu_name, sizeof(s.gpu_name), v) != 0) return -1;
             } else if (!strcmp(k, "cores")) {
                 if (seen_fields & FIELD_CORES) return -1;
                 seen_fields |= FIELD_CORES;
