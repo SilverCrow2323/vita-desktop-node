@@ -11,3 +11,12 @@ VitaMon sends one UTF-8/ASCII-compatible UDP datagram per sample. The current pr
 - Unknown fields remain ignored so a newer desktop sender can add metadata without breaking older Vita clients.
 
 This is a LAN telemetry protocol, not an authenticated or encrypted transport. Use it only on a trusted local network; do not expose the UDP listener to the public internet.
+
+
+## Desktop sensor ingestion
+
+LibreHardwareMonitor JSON is treated as an optional local sensor source. VitaMon reads
+at most 4 MiB per response, rejects declared lengths outside the limit and rejects
+truncated responses. Invalid UTF-8 or JSON is reported as unavailable telemetry.
+The LHM endpoint is not authenticated by this project and must remain on a trusted
+local network; VMON1 itself is neither authenticated nor encrypted.
