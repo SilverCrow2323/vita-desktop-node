@@ -20,3 +20,8 @@ at most 4 MiB per response, rejects declared lengths outside the limit and rejec
 truncated responses. Invalid UTF-8 or JSON is reported as unavailable telemetry.
 The LHM endpoint is not authenticated by this project and must remain on a trusted
 local network; VMON1 itself is neither authenticated nor encrypted.
+
+
+## Display text fields
+
+The host, CPU-name and GPU-name fields reject ASCII C0 controls and DEL before updating the snapshot. A malformed display field invalidates the whole datagram, preserving the previous telemetry snapshot. Long printable names remain safely truncated to the fixed destination field capacity.
