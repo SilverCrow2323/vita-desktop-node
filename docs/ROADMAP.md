@@ -18,3 +18,11 @@
 ## Phase 4 — Stable release
 - [ ] Publish a reproducible desktop package and VPK after manual desktop/Vita qualification.
 - [ ] Record known limitations, supported firmware and protocol compatibility.
+
+
+## 2026-12-02 — VMON1 display text control gate
+
+- [x] Reject C0 control bytes and DEL in host/CPU/GPU display fields before committing a new telemetry snapshot.
+- [x] Preserve the previous snapshot when a display field is invalid; keep bounded truncation for long printable names.
+- [x] Add host regressions for ESC, newline and DEL injection.
+- [ ] Run the VitaSDK build and physical Vita UDP validation separately; host parser tests are not device evidence.
