@@ -160,3 +160,30 @@ def test_lhm_tree_accepts_bounded_valid_json(monkeypatch):
     assert vs.read_lhm_tree("http://127.0.0.1:8085/data.json") == {"Text": "CPU", "Children": []}
 
 
+
+
+def test_lhm_tree_refuses_non_loopback_urls_before_network_access(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        vs.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+    for url in (
+        "http://example.com/data.json",
+        "https://127.0.0.1/data.json",
+        "http://user:pass@127.0.0.1/data.json",
+        "http://127.0.0.1.attacker.invalid/data.json",
+        "http://127.0.0.1/other.json",
+    ):
+        assert vs.read_lhm_tree(url) is None
+    assert calls == []
+
+
+def test_lhm_url_policy_accepts_only_loopback_hosts():
+    for url in (
+        "http://localhost:8085/data.json",
+        "http://127.0.0.1:8085/data.json",
+        "http://[::1]:8085/data.json",
+    ):
+        assert vs._is_local_lhm_url(url)
